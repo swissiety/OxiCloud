@@ -1107,7 +1107,13 @@ mod tests {
                       WHERE cnt_m.file_hash = cnt_f.blob_hash
                  ))
  + (SELECT COUNT(*) FROM storage.chunk_manifests cnt_m
-                   WHERE b.hash = ANY(cnt_m.chunk_hashes)))::bigint AS actual_ref_count
+                   WHERE b.hash = ANY(cnt_m.chunk_hashes))
+ + (SELECT COUNT(*) FROM storage.file_versions cnt_v
+               WHERE cnt_v.blob_hash = b.hash
+                 AND NOT EXISTS (
+                     SELECT 1 FROM storage.chunk_manifests cnt_m
+                      WHERE cnt_m.file_hash = cnt_v.blob_hash
+                 )))::bigint AS actual_ref_count
    FROM storage.blobs b
   WHERE ($1::text IS NULL OR b.hash > $1)
   ORDER BY b.hash
@@ -1132,8 +1138,9 @@ mod tests {
     /// operator using `?repair=true` shouldn't see the detection
     /// formula report drift the repair formula can't clear.
     ///
-    /// Ships the two-term formula (`storage.files` legacy-path count +
-    /// `storage.chunk_manifests` chunk-membership count) twice — once
+    /// Ships the three-term formula (`storage.files` legacy-path count +
+    /// `storage.chunk_manifests` chunk-membership count +
+    /// `storage.file_versions` legacy-path count) twice — once
     /// in SET, once in the `<>` guard. Both must stay identical so the
     /// guard is meaningful.
     #[tokio::test]
@@ -1147,7 +1154,13 @@ mod tests {
                       WHERE cnt_m.file_hash = cnt_f.blob_hash
                  ))
  + (SELECT COUNT(*) FROM storage.chunk_manifests cnt_m
-                   WHERE b.hash = ANY(cnt_m.chunk_hashes)))::bigint
+                   WHERE b.hash = ANY(cnt_m.chunk_hashes))
+ + (SELECT COUNT(*) FROM storage.file_versions cnt_v
+               WHERE cnt_v.blob_hash = b.hash
+                 AND NOT EXISTS (
+                     SELECT 1 FROM storage.chunk_manifests cnt_m
+                      WHERE cnt_m.file_hash = cnt_v.blob_hash
+                 )))::bigint
           WHERE b.hash = $1
             AND b.ref_count <> ((SELECT COUNT(*) FROM storage.files cnt_f
                WHERE cnt_f.blob_hash = b.hash
@@ -1156,7 +1169,13 @@ mod tests {
                       WHERE cnt_m.file_hash = cnt_f.blob_hash
                  ))
  + (SELECT COUNT(*) FROM storage.chunk_manifests cnt_m
-                   WHERE b.hash = ANY(cnt_m.chunk_hashes)))::bigint"#;
+                   WHERE b.hash = ANY(cnt_m.chunk_hashes))
+ + (SELECT COUNT(*) FROM storage.file_versions cnt_v
+               WHERE cnt_v.blob_hash = b.hash
+                 AND NOT EXISTS (
+                     SELECT 1 FROM storage.chunk_manifests cnt_m
+                      WHERE cnt_m.file_hash = cnt_v.blob_hash
+                 )))::bigint"#;
         assert_eq!(sql, expected, "chunk repair statement changed:\n{sql}");
     }
 }

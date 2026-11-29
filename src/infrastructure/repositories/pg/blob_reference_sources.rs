@@ -30,50 +30,95 @@ const FILES_ALIAS: &str = "cnt_f";
 const MANIFEST_ALIAS: &str = "cnt_m";
 const DERIVED_ALIAS: &str = "cnt_d";
 const ATTACHED_ALIAS: &str = "cnt_a";
+const VERSIONS_ALIAS: &str = "cnt_v";
 
-/// Fragment for [`FilesReferenceSource`], as a free function so the SQL
-/// shape can be tested without constructing a pool — it is a property of
-/// the module, not of an instance.
-fn files_ref_sql(level: RefLevel, outer_hash_expr: &str) -> Option<String> {
-    let f = FILES_ALIAS;
+/// Fragment for any table whose `blob_hash` column names a FILE's content —
+/// a manifest for a CDC file, a whole-file blob for a pre-CDC one — as a free
+/// function so the SQL shape can be tested without constructing a pool: it
+/// is a property of the module, not of an instance.
+///
+/// `storage.files` and `storage.file_versions` are the two such tables. A
+/// version row holds exactly the hash a file row held before it was
+/// superseded, so both contribute at the same levels with the same guard, and
+/// share one definition rather than two that can drift.
+fn file_content_ref_sql(
+    table: &str,
+    alias: &str,
+    level: RefLevel,
+    outer_hash_expr: &str,
+) -> Option<String> {
     match level {
         // Legacy whole-file blobs only — CDC files are counted at the
         // manifest level, and counting them here too would double up on the
         // single-chunk hash alias.
         RefLevel::Chunk => Some(format!(
-            "(SELECT COUNT(*) FROM storage.files {f}
-               WHERE {f}.blob_hash = {outer_hash_expr}
+            "(SELECT COUNT(*) FROM {table} {alias}
+               WHERE {alias}.blob_hash = {outer_hash_expr}
                  AND NOT EXISTS (
                      SELECT 1 FROM storage.chunk_manifests {MANIFEST_ALIAS}
-                      WHERE {MANIFEST_ALIAS}.file_hash = {f}.blob_hash
+                      WHERE {MANIFEST_ALIAS}.file_hash = {alias}.blob_hash
                  ))"
         )),
         RefLevel::Manifest => Some(format!(
-            "(SELECT COUNT(*) FROM storage.files {f}
-               WHERE {f}.blob_hash = {outer_hash_expr})"
+            "(SELECT COUNT(*) FROM {table} {alias}
+               WHERE {alias}.blob_hash = {outer_hash_expr})"
         )),
     }
 }
 
-/// Short-circuiting existence form of [`files_ref_sql`].
+/// Short-circuiting existence form of [`file_content_ref_sql`].
 ///
 /// `dedup_gc` evaluates this per candidate manifest, so counting every
 /// referrer where existence would do is a real cost on a heavily-deduplicated
 /// blob. This is also the exact shape the reap predicate used before the
 /// registry existed, so wiring it in changes no plan.
-fn files_exists_sql(level: RefLevel, outer_hash_expr: &str) -> Option<String> {
-    let f = FILES_ALIAS;
+fn file_content_exists_sql(
+    table: &str,
+    alias: &str,
+    level: RefLevel,
+    outer_hash_expr: &str,
+) -> Option<String> {
     match level {
         RefLevel::Chunk => Some(format!(
-            "EXISTS (SELECT 1 FROM storage.files {f} \
-             WHERE {f}.blob_hash = {outer_hash_expr} \
+            "EXISTS (SELECT 1 FROM {table} {alias} \
+             WHERE {alias}.blob_hash = {outer_hash_expr} \
              AND NOT EXISTS (SELECT 1 FROM storage.chunk_manifests {MANIFEST_ALIAS} \
-             WHERE {MANIFEST_ALIAS}.file_hash = {f}.blob_hash))"
+             WHERE {MANIFEST_ALIAS}.file_hash = {alias}.blob_hash))"
         )),
         RefLevel::Manifest => Some(format!(
-            "EXISTS (SELECT 1 FROM storage.files {f} WHERE {f}.blob_hash = {outer_hash_expr})"
+            "EXISTS (SELECT 1 FROM {table} {alias} WHERE {alias}.blob_hash = {outer_hash_expr})"
         )),
     }
+}
+
+/// Fragment for [`FilesReferenceSource`].
+fn files_ref_sql(level: RefLevel, outer_hash_expr: &str) -> Option<String> {
+    file_content_ref_sql("storage.files", FILES_ALIAS, level, outer_hash_expr)
+}
+
+/// Existence form for [`FilesReferenceSource`].
+fn files_exists_sql(level: RefLevel, outer_hash_expr: &str) -> Option<String> {
+    file_content_exists_sql("storage.files", FILES_ALIAS, level, outer_hash_expr)
+}
+
+/// Fragment for [`FileVersionsReferenceSource`].
+fn file_versions_ref_sql(level: RefLevel, outer_hash_expr: &str) -> Option<String> {
+    file_content_ref_sql(
+        "storage.file_versions",
+        VERSIONS_ALIAS,
+        level,
+        outer_hash_expr,
+    )
+}
+
+/// Existence form for [`FileVersionsReferenceSource`].
+fn file_versions_exists_sql(level: RefLevel, outer_hash_expr: &str) -> Option<String> {
+    file_content_exists_sql(
+        "storage.file_versions",
+        VERSIONS_ALIAS,
+        level,
+        outer_hash_expr,
+    )
 }
 
 /// Short-circuiting existence form of [`chunks_ref_sql`].
@@ -183,7 +228,12 @@ pub fn built_in_registry(pool: Arc<PgPool>) -> BlobReferenceRegistry {
     registry.register(Arc::new(ContentDerivedReferenceSource::new(pool.clone())));
     // Same rule as above: registered before the first attachment is written,
     // so dedup_gc's reap predicate already knows the table exists.
-    registry.register(Arc::new(FileAttachedReferenceSource::new(pool)));
+    registry.register(Arc::new(FileAttachedReferenceSource::new(pool.clone())));
+    // A version holds the superseded content of a file. Without this source a
+    // single stale ref-count is enough for dedup_gc to reap a version's bytes,
+    // because the counter is then the only thing standing between it and the
+    // reap (docs/plan/file-versioning.md, item 2).
+    registry.register(Arc::new(FileVersionsReferenceSource::new(pool)));
     registry
 }
 
@@ -540,6 +590,89 @@ impl BlobReferenceSource for FileAttachedReferenceSource {
     }
 }
 
+// ─── storage.file_versions ───────────────────────────────────────────────
+
+/// References held by `storage.file_versions.blob_hash`, the superseded
+/// contents of a file.
+///
+/// Same two levels and the same guard as [`FilesReferenceSource`], because a
+/// version row holds exactly the hash its file row held before the content
+/// write (see `file_content_ref_sql`). The reference itself is taken by
+/// `trg_files_capture_version` inside the write transaction and released by
+/// `trg_file_versions_decrement_blob_ref`. This source is what keeps GC
+/// honest when the counter has drifted anyway.
+pub struct FileVersionsReferenceSource {
+    pool: Arc<PgPool>,
+}
+
+impl FileVersionsReferenceSource {
+    pub fn new(pool: Arc<PgPool>) -> Self {
+        Self { pool }
+    }
+}
+
+#[async_trait]
+impl BlobReferenceSource for FileVersionsReferenceSource {
+    fn source_name(&self) -> &'static str {
+        "file_versions"
+    }
+
+    fn ref_count_sql(&self, level: RefLevel, outer_hash_expr: &str) -> Option<String> {
+        file_versions_ref_sql(level, outer_hash_expr)
+    }
+
+    fn ref_exists_sql(&self, level: RefLevel, outer_hash_expr: &str) -> Option<String> {
+        file_versions_exists_sql(level, outer_hash_expr)
+    }
+
+    async fn count_references(&self, blob_hash: &str) -> Result<u64, DomainError> {
+        let n: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM storage.file_versions WHERE blob_hash = $1")
+                .bind(blob_hash)
+                .fetch_one(self.pool.as_ref())
+                .await
+                .map_err(|e| {
+                    DomainError::internal_error("BlobRefSource", format!("versions count: {e}"))
+                })?;
+        Ok(n.max(0) as u64)
+    }
+
+    async fn list_referenced_blobs(
+        &self,
+        cursor: Option<Vec<u8>>,
+        limit: usize,
+    ) -> Result<(Vec<String>, Option<Vec<u8>>), DomainError> {
+        // Paged by the version's own PK, for the same reason as the files
+        // source: `blob_hash` is not unique and would skip or repeat rows.
+        let after: Option<Uuid> = match cursor {
+            Some(bytes) => Some(decode_uuid_cursor(&bytes)?),
+            None => None,
+        };
+
+        let rows = sqlx::query(
+            "SELECT id, blob_hash FROM storage.file_versions
+              WHERE ($1::uuid IS NULL OR id > $1)
+              ORDER BY id
+              LIMIT $2",
+        )
+        .bind(after)
+        .bind(limit as i64)
+        .fetch_all(self.pool.as_ref())
+        .await
+        .map_err(|e| DomainError::internal_error("BlobRefSource", format!("versions page: {e}")))?;
+
+        let next = rows
+            .last()
+            .map(|r| r.get::<Uuid, _>("id").as_bytes().to_vec())
+            .filter(|_| rows.len() == limit);
+        let hashes = rows
+            .iter()
+            .map(|r| r.get::<String, _>("blob_hash"))
+            .collect();
+        Ok((hashes, next))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -628,5 +761,39 @@ mod tests {
     fn empty_registry_yields_zero_literal() {
         let r = BlobReferenceRegistry::new();
         assert_eq!(r.ref_count_expr(RefLevel::Manifest, "m.file_hash"), "0");
+    }
+
+    /// A version holds a file's superseded hash, so it must contribute at
+    /// BOTH levels exactly like `storage.files`: manifest level for CDC
+    /// content, chunk level (guarded) for legacy whole-file blobs. Dropping
+    /// either level lets dedup_gc reap a versioned blob on one stale count.
+    #[test]
+    fn file_versions_contribute_at_both_levels_like_files() {
+        for level in RefLevel::ALL {
+            let count = file_versions_ref_sql(level, "b.hash")
+                .unwrap_or_else(|| panic!("versions must contribute at {level:?}"));
+            let exists = file_versions_exists_sql(level, "b.hash")
+                .unwrap_or_else(|| panic!("versions must contribute at {level:?}"));
+            for expr in [&count, &exists] {
+                assert!(expr.contains("storage.file_versions cnt_v"), "{expr}");
+                assert!(expr.contains("b.hash"), "must correlate: {expr}");
+            }
+            let files = files_ref_sql(level, "b.hash").unwrap();
+            assert_eq!(
+                count
+                    .replace("storage.file_versions cnt_v", "T")
+                    .replace("cnt_v.", "A."),
+                files
+                    .replace("storage.files cnt_f", "T")
+                    .replace("cnt_f.", "A."),
+                "versions and files fragments must have the same shape at {level:?}"
+            );
+        }
+        assert!(
+            file_versions_ref_sql(RefLevel::Chunk, "b.hash")
+                .unwrap()
+                .contains("NOT EXISTS"),
+            "chunk level must keep the CDC guard"
+        );
     }
 }

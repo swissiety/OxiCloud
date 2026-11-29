@@ -4818,7 +4818,8 @@ mod tests {
        FROM storage.chunk_manifests m
       WHERE NOT (EXISTS (SELECT 1 FROM storage.files cnt_f WHERE cnt_f.blob_hash = m.file_hash)
         OR EXISTS (SELECT 1 FROM storage.content_derived_blobs cnt_d WHERE cnt_d.blob_hash = m.file_hash)
-        OR EXISTS (SELECT 1 FROM storage.file_attached_blobs cnt_a WHERE cnt_a.blob_hash = m.file_hash))
+        OR EXISTS (SELECT 1 FROM storage.file_attached_blobs cnt_a WHERE cnt_a.blob_hash = m.file_hash)
+        OR EXISTS (SELECT 1 FROM storage.file_versions cnt_v WHERE cnt_v.blob_hash = m.file_hash))
         AND m.referenced_at < now() - ($2::int * interval '1 second')
       LIMIT $1
  )
@@ -4881,7 +4882,8 @@ mod tests {
                               WHERE f.blob_hash = b.hash
                          )
                          AND NOT (EXISTS (SELECT 1 FROM storage.files cnt_f WHERE cnt_f.blob_hash = b.hash AND NOT EXISTS (SELECT 1 FROM storage.chunk_manifests cnt_m WHERE cnt_m.file_hash = cnt_f.blob_hash))
-        OR EXISTS (SELECT 1 FROM storage.chunk_manifests cnt_m WHERE b.hash = ANY(cnt_m.chunk_hashes)))
+        OR EXISTS (SELECT 1 FROM storage.chunk_manifests cnt_m WHERE b.hash = ANY(cnt_m.chunk_hashes))
+        OR EXISTS (SELECT 1 FROM storage.file_versions cnt_v WHERE cnt_v.blob_hash = b.hash AND NOT EXISTS (SELECT 1 FROM storage.chunk_manifests cnt_m WHERE cnt_m.file_hash = cnt_v.blob_hash)))
                        LIMIT $1
                   )
                   RETURNING hash, size
@@ -6896,5 +6898,216 @@ mod gc_reference_authority_integration_tests {
             "manifest survived but its content is unreadable — chunk-level \
              reclamation followed the same zero counter"
         );
+    }
+
+    // ── File versions (docs/plan/file-versioning.md, items 1–3) ──────────
+
+    /// A 64-hex `blob_hash` that names nothing in the store. Used as the
+    /// "new content" of a file so the test controls exactly one real blob,
+    /// the superseded one, whose references are under test.
+    fn absent_hash() -> String {
+        format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
+    }
+
+    async fn manifest_ref_count(conn: &mut sqlx::PgConnection, file_hash: &str) -> i32 {
+        sqlx::query_scalar("SELECT ref_count FROM storage.chunk_manifests WHERE file_hash = $1")
+            .bind(file_hash)
+            .fetch_one(conn)
+            .await
+            .expect("manifest ref_count")
+    }
+
+    async fn drive_used_bytes(conn: &mut sqlx::PgConnection, drive_id: Uuid) -> i64 {
+        sqlx::query_scalar("SELECT used_bytes FROM storage.drives WHERE id = $1")
+            .bind(drive_id)
+            .fetch_one(conn)
+            .await
+            .expect("drive used_bytes")
+    }
+
+    /// Enable (or switch off) capture for one drive, inside `tx`. Rolled back
+    /// with it, so no other test on the shared database sees the rule.
+    async fn set_drive_rule(tx: &mut sqlx::PgConnection, drive_id: Uuid, every_write: bool) {
+        sqlx::query(
+            "INSERT INTO storage.version_snapshot_rules
+                 (drive_id, snap_on_every_write, snap_on_user_change, enabled)
+             VALUES ($1, $2, false, true)
+             ON CONFLICT (drive_id) WHERE drive_id IS NOT NULL
+             DO UPDATE SET snap_on_every_write = EXCLUDED.snap_on_every_write,
+                           snap_min_interval_sec = NULL,
+                           snap_on_user_change = false,
+                           enabled = true",
+        )
+        .bind(drive_id)
+        .bind(every_write)
+        .execute(tx)
+        .await
+        .expect("drive snapshot rule");
+    }
+
+    /// Item 1 + item 3 pin. A content write captures the superseded content
+    /// IN THE SAME TRANSACTION: the version row exists, carries the old size,
+    /// and has taken its own reference, so the old manifest's counter goes
+    /// UP before the write's caller releases the file's reference. That
+    /// ordering is what closes the window a post-commit capture would have,
+    /// where the old blob could reach `ref_count = 0` before a spawned task
+    /// got round to incrementing it.
+    #[tokio::test]
+    async fn content_write_captures_version_with_reference_in_same_txn() {
+        let _gc_test_guard = GC_TEST_SERIALIZER.lock().await;
+        let pool = test_pool().await;
+        let drive_id = seed_user(&pool).await;
+        let dir = TempDir::new().expect("tempdir");
+        let svc = local_svc(&pool, &dir).await;
+
+        let data = content(2 * 1024 * 1024);
+        let (file_hash, chunks, file_id) =
+            seed_referenced_cdc_blob(&svc, &pool, drive_id, &data, "vcapture").await;
+
+        let mut tx = pool.begin().await.expect("begin");
+        set_drive_rule(&mut tx, drive_id, true).await;
+        let refs_before = manifest_ref_count(&mut tx, &file_hash).await;
+        let used_before = drive_used_bytes(&mut tx, drive_id).await;
+
+        sqlx::query("UPDATE storage.files SET blob_hash = $2, size = 1 WHERE id = $1")
+            .bind(file_id)
+            .bind(absent_hash())
+            .execute(&mut *tx)
+            .await
+            .expect("content write");
+
+        let versions: Vec<(i32, String, i64)> = sqlx::query_as(
+            "SELECT version_num, blob_hash, size FROM storage.file_versions WHERE file_id = $1",
+        )
+        .bind(file_id)
+        .fetch_all(&mut *tx)
+        .await
+        .expect("versions");
+        let refs_after = manifest_ref_count(&mut tx, &file_hash).await;
+        let used_after = drive_used_bytes(&mut tx, drive_id).await;
+        tx.rollback().await.expect("rollback");
+        cleanup(&pool, &file_hash, file_id, &chunks).await;
+
+        assert_eq!(
+            versions,
+            vec![(1, file_hash.clone(), data.len() as i64)],
+            "exactly one version, of the superseded content, with its real size"
+        );
+        assert_eq!(
+            refs_after,
+            refs_before + 1,
+            "the version must take its reference inside the write's transaction; \
+             otherwise the caller's release of the file's reference can drop the \
+             old content to 0 before anything else holds it"
+        );
+        assert_eq!(
+            used_after - used_before,
+            data.len() as i64,
+            "version bytes must be billed to the drive in the same transaction"
+        );
+    }
+
+    /// The OFF switch: an enabled drive rule with every condition off wins
+    /// over any less specific rule and captures nothing, takes no reference
+    /// and bills nothing.
+    #[tokio::test]
+    async fn disabled_conditions_on_drive_rule_capture_nothing() {
+        let _gc_test_guard = GC_TEST_SERIALIZER.lock().await;
+        let pool = test_pool().await;
+        let drive_id = seed_user(&pool).await;
+        let dir = TempDir::new().expect("tempdir");
+        let svc = local_svc(&pool, &dir).await;
+
+        let data = content(2 * 1024 * 1024);
+        let (file_hash, chunks, file_id) =
+            seed_referenced_cdc_blob(&svc, &pool, drive_id, &data, "voff").await;
+
+        let mut tx = pool.begin().await.expect("begin");
+        // Global rule ON, drive rule present but every condition off.
+        sqlx::query(
+            "UPDATE storage.version_snapshot_rules
+                SET enabled = true, snap_on_every_write = true
+              WHERE drive_id IS NULL AND folder_id IS NULL",
+        )
+        .execute(&mut *tx)
+        .await
+        .expect("enable global rule");
+        set_drive_rule(&mut tx, drive_id, false).await;
+        let refs_before = manifest_ref_count(&mut tx, &file_hash).await;
+
+        sqlx::query("UPDATE storage.files SET blob_hash = $2 WHERE id = $1")
+            .bind(file_id)
+            .bind(absent_hash())
+            .execute(&mut *tx)
+            .await
+            .expect("content write");
+
+        let n: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM storage.file_versions WHERE file_id = $1")
+                .bind(file_id)
+                .fetch_one(&mut *tx)
+                .await
+                .expect("count versions");
+        let refs_after = manifest_ref_count(&mut tx, &file_hash).await;
+        tx.rollback().await.expect("rollback");
+        cleanup(&pool, &file_hash, file_id, &chunks).await;
+
+        assert_eq!(n, 0, "the drive rule must override the global one");
+        assert_eq!(refs_after, refs_before, "no capture, no reference");
+    }
+
+    /// Item 2 pin. Content referenced ONLY by a version survives GC even with
+    /// a zero counter. Without `FileVersionsReferenceSource` in the
+    /// registry, one stale count is all it takes to reap a user's history.
+    #[tokio::test]
+    async fn gc_spares_a_manifest_referenced_only_by_a_version() {
+        let _gc_test_guard = GC_TEST_SERIALIZER.lock().await;
+        let pool = test_pool().await;
+        let drive_id = seed_user(&pool).await;
+        let dir = TempDir::new().expect("tempdir");
+        let svc = local_svc(&pool, &dir).await;
+
+        let data = content(2 * 1024 * 1024);
+        let (file_hash, chunks, file_id) =
+            seed_referenced_cdc_blob(&svc, &pool, drive_id, &data, "vgc").await;
+
+        // Hand the reference over from the file row to a version row, then
+        // move the file off the content. Inserted directly rather than via
+        // the capture trigger: this test is about GC, and must not depend on
+        // which snapshot rules happen to be enabled.
+        sqlx::query(
+            "INSERT INTO storage.file_versions
+                 (file_id, drive_id, version_num, blob_hash, size, mime_type, modified_at)
+             VALUES ($1, $2, 1, $3, $4, 'application/octet-stream', now())",
+        )
+        .bind(file_id)
+        .bind(drive_id)
+        .bind(&file_hash)
+        .bind(data.len() as i64)
+        .execute(pool.as_ref())
+        .await
+        .expect("version row");
+        sqlx::query("UPDATE storage.files SET blob_hash = $2 WHERE id = $1")
+            .bind(file_id)
+            .bind(absent_hash())
+            .execute(pool.as_ref())
+            .await
+            .expect("move file off the content");
+        force_zero_manifest_refcount(&pool, &file_hash).await;
+
+        svc.garbage_collect().await.expect("gc");
+
+        let survived = manifest_exists(&pool, &file_hash).await;
+        let readable = svc.read_blob_stream(&file_hash).await.is_ok();
+        // Deleting the file cascades to its versions; their delete trigger
+        // releases the references before `cleanup` drops the rest.
+        cleanup(&pool, &file_hash, file_id, &chunks).await;
+
+        assert!(
+            survived,
+            "GC reaped a manifest a file version still references — \
+             FileVersionsReferenceSource is missing from built_in_registry"
+        );
+        assert!(readable, "version content must still be readable after GC");
     }
 }

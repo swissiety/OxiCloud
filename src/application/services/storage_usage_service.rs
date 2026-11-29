@@ -266,6 +266,9 @@ impl StorageUsageService {
         // Deliberate no-invalidate here — see the class doc on
         // `invalidate_drive_lookup_caches`. Delta writes lag the
         // cache by up to the TTL; the sweep is the escape hatch.
+        //
+        // SQL twin: `storage.add_drive_usage_delta`, used by the
+        // file-version triggers. Change both together.
         Ok(())
     }
 
@@ -843,6 +846,10 @@ impl StorageUsagePort for StorageUsageService {
     /// dead tuples. Runs from the same reconciliation ticker as the
     /// user sweep; failure is logged but doesn't stop the next tick.
     ///
+    /// The aggregate is `storage.drive_billed_bytes`, the single
+    /// definition of what a drive is billed for (file bytes plus file-version
+    /// bytes), shared with `drives_consistency` so the two cannot disagree.
+    ///
     /// Trashed files ARE included in the sum — matching the hot-path
     /// delta which never decrements on `move_to_trash`. Trash weight
     /// stays billed to the drive/user until permanent deletion (that's
@@ -855,11 +862,7 @@ impl StorageUsagePort for StorageUsageService {
             UPDATE storage.drives d
                SET used_bytes = COALESCE(t.total, 0)
               FROM storage.drives d2
-              LEFT JOIN (
-                    SELECT drive_id, SUM(size)::bigint AS total
-                      FROM storage.files
-                     GROUP BY drive_id
-                   ) t ON t.drive_id = d2.id
+              LEFT JOIN storage.drive_billed_bytes t ON t.drive_id = d2.id
              WHERE d.id = d2.id
                AND d.used_bytes IS DISTINCT FROM COALESCE(t.total, 0)
             "#,
