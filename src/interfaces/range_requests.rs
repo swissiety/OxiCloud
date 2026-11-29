@@ -34,6 +34,32 @@ pub fn not_modified_response(headers: &HeaderMap, etag: &str) -> Option<Response
     None
 }
 
+/// RFC 7233 §3.2 — the `Range` header value, but only when it may be
+/// applied: no `If-Range` was sent, or `If-Range` strong-matches `etag`.
+/// Otherwise `None`, so the caller serves the full `200` representation.
+///
+/// Without this, a client resuming a download with
+/// `If-Range: "<old etag>"` after the file changed got a `206` slice of
+/// the NEW content, which it appended to the OLD bytes it already had —
+/// a silently corrupt file. A date-form `If-Range` never matches (we
+/// compare ETags only), which errs on the side of a full response, as
+/// §3.2 allows. A weak `W/` validator never matches either: §3.2
+/// requires a strong comparison.
+///
+/// `etag` is the quoted form the response would emit. Shared by every
+/// path that serves byte ranges (WebDAV, NextCloud, REST download,
+/// external mounts) so none of them can drift.
+pub fn effective_range<'a>(headers: &'a HeaderMap, etag: &str) -> Option<&'a str> {
+    let range = headers.get(header::RANGE)?.to_str().ok()?;
+    match headers.get(header::IF_RANGE) {
+        None => Some(range),
+        Some(v) => {
+            let v = v.to_str().ok()?.trim();
+            (!v.starts_with("W/") && v == etag).then_some(range)
+        }
+    }
+}
+
 /// `Range` short-circuit for a streaming download.
 ///
 /// Returns `Some(206)` with the requested byte range, `Some(416)` when
@@ -50,7 +76,7 @@ pub async fn range_response(
     etag: &str,
     retrieval: &Arc<FileRetrievalService>,
 ) -> Option<Response<Body>> {
-    let range_str = headers.get(header::RANGE)?.to_str().ok()?;
+    let range_str = effective_range(headers, etag)?;
     let ranges = parse_range_header(range_str).ok()?;
 
     let valid_ranges = match ranges.validate(file.size) {
@@ -101,5 +127,72 @@ pub async fn range_response(
             tracing::error!("Error creating range stream: {}", err);
             None // fall through to the full download
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::HeaderValue;
+
+    const ETAG: &str = "\"abc123\"";
+
+    fn headers(pairs: &[(header::HeaderName, &str)]) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        for (k, v) in pairs {
+            h.insert(k.clone(), HeaderValue::from_str(v).unwrap());
+        }
+        h
+    }
+
+    #[test]
+    fn no_range_header_means_no_range() {
+        assert_eq!(effective_range(&headers(&[]), ETAG), None);
+    }
+
+    #[test]
+    fn range_without_if_range_applies() {
+        let h = headers(&[(header::RANGE, "bytes=0-9")]);
+        assert_eq!(effective_range(&h, ETAG), Some("bytes=0-9"));
+    }
+
+    #[test]
+    fn matching_if_range_applies_the_range() {
+        let h = headers(&[(header::RANGE, "bytes=0-9"), (header::IF_RANGE, ETAG)]);
+        assert_eq!(effective_range(&h, ETAG), Some("bytes=0-9"));
+    }
+
+    // Regression pin: a stale If-Range used to be ignored, so a resumed
+    // download got a 206 slice of the changed file spliced onto the old
+    // bytes. The range must be dropped so the client gets the full 200.
+    #[test]
+    fn stale_if_range_drops_the_range() {
+        let h = headers(&[
+            (header::RANGE, "bytes=0-9"),
+            (header::IF_RANGE, "\"old-etag\""),
+        ]);
+        assert_eq!(effective_range(&h, ETAG), None);
+    }
+
+    // RFC 7233 §3.2 requires a strong comparison: the weak form of the
+    // current tag must not satisfy If-Range.
+    #[test]
+    fn weak_if_range_never_matches() {
+        let h = headers(&[
+            (header::RANGE, "bytes=0-9"),
+            (header::IF_RANGE, "W/\"abc123\""),
+        ]);
+        assert_eq!(effective_range(&h, ETAG), None);
+    }
+
+    // Date-form If-Range is not compared against Last-Modified; it falls
+    // back to the full body, which §3.2 permits and which cannot corrupt.
+    #[test]
+    fn date_if_range_falls_back_to_full_body() {
+        let h = headers(&[
+            (header::RANGE, "bytes=0-9"),
+            (header::IF_RANGE, "Wed, 21 Oct 2015 07:28:00 GMT"),
+        ]);
+        assert_eq!(effective_range(&h, ETAG), None);
     }
 }

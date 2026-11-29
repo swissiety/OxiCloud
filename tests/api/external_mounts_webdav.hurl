@@ -204,6 +204,24 @@ header "Content-Range" == "bytes 0-4/32"
 body == "Hello"
 
 
+# Regression pin (If-Range, RFC 7233 §3.2): the mount path ignored
+# If-Range, so a resumed download of a mount file that changed got a 206
+# slice spliced onto stale bytes. A stale validator must yield the full
+# 200 body. Mount files take a separate path (`mount_file_get_response`)
+# from drive files, hence the separate pin; drive files are covered in
+# http_if_range.hurl.
+GET {{base_url}}/webdav/hurl-dav-mount/hello.txt
+Range: bytes=0-4
+If-Range: "stale-etag"
+[BasicAuth]
+{{username}}: {{ap_pw}}
+
+HTTP 200
+[Asserts]
+header "Content-Range" not exists
+body == "Hello from OxiCloud Hurl tests.\n"
+
+
 # ─────────────────────────────────────────────────────────────
 # Same pins on the NextCloud-compatible surface (the sync clients).
 # ─────────────────────────────────────────────────────────────

@@ -42,7 +42,7 @@ use crate::infrastructure::services::webdav_dead_property_store::{DeadPropertySt
 use crate::interfaces::api::handlers::sync_collection;
 use crate::interfaces::errors::AppError;
 use crate::interfaces::middleware::auth::AuthUser;
-use crate::interfaces::range_requests::{not_modified_response, range_response};
+use crate::interfaces::range_requests::{effective_range, not_modified_response, range_response};
 use crate::interfaces::upload_ingest::{IngestedBlob, RangeSegment, discard_ingested};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use std::collections::HashMap;
@@ -1456,7 +1456,7 @@ pub(crate) async fn mount_file_get_response(
         return Ok(None);
     };
     let retrieval = &state.applications.file_retrieval_service;
-    let range_header = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
+    let range_header = effective_range(headers, etag);
     let plan = plan_mount_range(file.size, range_header);
     let (status, range, content_length, content_range) = match plan {
         MountRangePlan::NotSatisfiable => {

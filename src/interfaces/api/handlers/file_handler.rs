@@ -28,7 +28,7 @@ use crate::domain::services::external_mount_id::{NodeId, virtual_file_etag};
 use crate::domain::services::name_conflict::ConflictPolicy;
 use crate::interfaces::errors::AppError;
 use crate::interfaces::middleware::auth::{AuthUser, CallerSubjects};
-use crate::interfaces::range_requests::not_modified_response;
+use crate::interfaces::range_requests::{effective_range, not_modified_response};
 use crate::interfaces::upload_ingest;
 use crate::{
     application::dtos::file_dto::FileDto,
@@ -1316,8 +1316,7 @@ impl FileHandler {
         }
 
         // ── Range Requests ───────────────────────────────────────────
-        if let Some(range_header) = headers.get(header::RANGE)
-            && let Ok(range_str) = range_header.to_str()
+        if let Some(range_str) = effective_range(headers, &etag)
             && let Ok(ranges) = parse_range_header(range_str)
         {
             let validated = ranges.validate(file_dto.size);
@@ -1512,7 +1511,7 @@ impl FileHandler {
         }
 
         // ── Range Requests ───────────────────────────────────────────
-        let range_header = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
+        let range_header = effective_range(headers, &etag);
         match plan_mount_range(stat.size, range_header) {
             MountRangePlan::Full => {}
             MountRangePlan::NotSatisfiable => {
