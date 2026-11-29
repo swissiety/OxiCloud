@@ -2809,7 +2809,6 @@ impl AppServiceFactory {
                 authorization.clone(),
                 core.blob_handler.clone(),
                 apps.file_upload_service.clone(),
-                storage_usage.clone(),
             ),
         );
 

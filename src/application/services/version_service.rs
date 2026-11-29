@@ -34,7 +34,6 @@ use crate::application::ports::version_ports::{
     FileVersionRepositoryPort, SnapshotRule, SnapshotRuleInput,
 };
 use crate::application::services::file_upload_service::FileUploadService;
-use crate::application::services::storage_usage_service::StorageUsageService;
 use crate::common::errors::{DomainError, Result};
 use crate::domain::entities::file_version::{FileVersion, VERSION_TEXT_MAX_CHARS, VersionTag};
 use crate::domain::services::authorization::{Permission, Resource, Subject};
@@ -54,7 +53,6 @@ pub struct VersionService {
     /// hooks (thumbnails, search, live updates), billing and Recent entry,
     /// instead of a second copy of that sequence that would drift.
     uploads: Arc<FileUploadService>,
-    quota: Arc<StorageUsageService>,
 }
 
 impl VersionService {
@@ -63,14 +61,12 @@ impl VersionService {
         authorization: Arc<PgAclEngine>,
         blobs: Arc<BlobHandler>,
         uploads: Arc<FileUploadService>,
-        quota: Arc<StorageUsageService>,
     ) -> Self {
         Self {
             repo,
             authorization,
             blobs,
             uploads,
-            quota,
         }
     }
 
@@ -157,20 +153,15 @@ impl VersionService {
         version_num: i32,
     ) -> Result<FileDto> {
         self.require(caller_id, Permission::Update, file_id).await?;
-        let (version, folder_id) = self
+        let version = self
             .repo
             .get_version_for_restore(file_id, version_num)
             .await?;
 
-        // Quota: charge the full size of the restored content. That is the
-        // worst case, reached when the current content is captured as a
-        // version and so stays billed. It over-reserves by the current size
-        // when no rule captures, which can refuse a restore that would just
-        // fit; never the other way round. Same fused user-envelope + drive
-        // check as an upload.
-        self.quota
-            .check_upload_quotas_by_folder(caller_id, folder_id, version.size)
-            .await?;
+        // Quota is checked by `update_file_content_by_id_with_perms` below,
+        // over the bytes the write will bill (`check_overwrite_quotas`):
+        // the full restored size when the current content is captured, the
+        // size difference when it is not. No second check here.
 
         // The write consumes one reference on the content it installs. Take
         // it now; `update_file_content_by_id_with_perms` releases it on every

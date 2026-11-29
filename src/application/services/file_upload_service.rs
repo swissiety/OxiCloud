@@ -445,23 +445,19 @@ impl FileUploadService {
             }
         };
         let old_size = file.size();
-        let growth = blob.size.saturating_sub(old_size);
-        if growth > 0
-            && let Some(quota) = self
-                .storage_usage_service
-                .as_ref()
-                .or_else(|| self.instant_upload.as_ref().map(|d| &d.quota))
+        // Over the bytes the write will BILL, not its growth: under a
+        // capturing snapshot rule the superseded content stays billed as a
+        // version. See `check_overwrite_quotas`.
+        if let Some(quota) = self
+            .storage_usage_service
+            .as_ref()
+            .or_else(|| self.instant_upload.as_ref().map(|d| &d.quota))
+            && let Err(e) = quota
+                .check_overwrite_quotas(caller_id, file_uuid, blob.size)
+                .await
         {
-            if let Err(e) = quota.check_storage_quota(caller_id, growth).await {
-                self.file_write.release_uncommitted_blob(&blob.hash).await;
-                return Err(e);
-            }
-            if let Some(folder_uuid) = file.folder_id().and_then(|s| Uuid::parse_str(s).ok())
-                && let Err(e) = quota.check_drive_quota_by_folder(folder_uuid, growth).await
-            {
-                self.file_write.release_uncommitted_blob(&blob.hash).await;
-                return Err(e);
-            }
+            self.file_write.release_uncommitted_blob(&blob.hash).await;
+            return Err(e);
         }
 
         let (new_hash, updated_at) = self

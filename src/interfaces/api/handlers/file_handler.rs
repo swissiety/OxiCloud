@@ -662,6 +662,9 @@ impl FileHandler {
                     ));
                 }
 
+                // Fast-fail on the declared size, before any byte is
+                // spooled. The authoritative check runs again on the real
+                // size inside `update_file_content_by_id_with_perms`.
                 if let Some(storage_svc) = state.storage_usage_service.as_ref() {
                     let estimated_size = field
                         .headers()
@@ -669,10 +672,10 @@ impl FileHandler {
                         .and_then(|v| v.to_str().ok())
                         .and_then(|s| s.parse::<u64>().ok())
                         .unwrap_or(0);
-                    let estimated_growth = estimated_size.saturating_sub(existing.size);
-                    if estimated_growth > 0
+                    if estimated_size > 0
+                        && let Ok(file_uuid) = uuid::Uuid::parse_str(&file_id)
                         && let Err(err) = storage_svc
-                            .check_storage_quota(auth_user.id, estimated_growth)
+                            .check_overwrite_quotas(auth_user.id, file_uuid, estimated_size)
                             .await
                     {
                         return Self::quota_error_response(err);
@@ -695,25 +698,9 @@ impl FileHandler {
                     Err(e) => return e.into_response(),
                 };
 
-                let growth = ingested.size.saturating_sub(existing.size);
-                if growth > 0
-                    && let Some(storage_svc) = state.storage_usage_service.as_ref()
-                {
-                    if let Err(err) = storage_svc.check_storage_quota(auth_user.id, growth).await {
-                        upload_ingest::discard_ingested(dedup, &ingested).await;
-                        return Self::quota_error_response(err);
-                    }
-                    if let Some(fid) = existing
-                        .folder_id
-                        .as_deref()
-                        .and_then(|s| uuid::Uuid::parse_str(s).ok())
-                        && let Err(err) = storage_svc.check_drive_quota_by_folder(fid, growth).await
-                    {
-                        upload_ingest::discard_ingested(dedup, &ingested).await;
-                        return Self::quota_error_response(err);
-                    }
-                }
-
+                // No post-ingest quota check here: the service below runs
+                // `check_overwrite_quotas` on the real size and releases the
+                // ingested blob on refusal, exactly as this handler did.
                 match state
                     .applications
                     .file_upload_service

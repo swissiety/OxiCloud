@@ -366,7 +366,7 @@ impl DeltaUploadService {
             }
         }
 
-        // ── Quota check: full size on Create, net growth on Update ──
+        // ── Quota check: full size on Create, billed bytes on Update ──
         match &mode {
             CommitMode::Create { folder_id, .. } => {
                 self.quota
@@ -388,17 +388,13 @@ impl DeltaUploadService {
                         "content was modified concurrently",
                     ));
                 }
-                let growth = total_size.saturating_sub(existing.size());
-                if growth > 0 {
-                    self.quota.check_storage_quota(caller_id, growth).await?;
-                    if let Some(folder_uuid) =
-                        existing.folder_id().and_then(|s| Uuid::parse_str(s).ok())
-                    {
-                        self.quota
-                            .check_drive_quota_by_folder(folder_uuid, growth)
-                            .await?;
-                    }
-                }
+                // Not the growth: under a capturing snapshot rule the
+                // superseded content stays billed as a version.
+                let file_uuid = Uuid::parse_str(file_id)
+                    .map_err(|_| DomainError::not_found("File", file_id.clone()))?;
+                self.quota
+                    .check_overwrite_quotas(caller_id, file_uuid, total_size)
+                    .await?;
             }
         }
 

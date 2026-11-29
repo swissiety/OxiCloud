@@ -60,14 +60,11 @@ pub trait FileVersionRepositoryPort: Send + Sync {
         version_num: i32,
     ) -> Result<(FileVersion, String)>;
 
-    /// The version plus the folder of its file, for a restore. `NotFound`
-    /// when the version is absent OR the file is trashed: restoring content
-    /// into a trashed file would be an invisible write.
-    async fn get_version_for_restore(
-        &self,
-        file_id: Uuid,
-        version_num: i32,
-    ) -> Result<(FileVersion, Uuid)>;
+    /// The version, for a restore. `NotFound` when the version is absent OR
+    /// the file is trashed: restoring content into a trashed file would be an
+    /// invisible write.
+    async fn get_version_for_restore(&self, file_id: Uuid, version_num: i32)
+    -> Result<FileVersion>;
 
     /// Set or clear the label. `NotFound` when the version is absent.
     async fn set_label(&self, file_id: Uuid, version_num: i32, label: Option<&str>) -> Result<()>;

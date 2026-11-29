@@ -200,15 +200,9 @@ impl FileVersionRepositoryPort for FileVersionPgRepository {
         &self,
         file_id: Uuid,
         version_num: i32,
-    ) -> Result<(FileVersion, Uuid)> {
-        #[derive(sqlx::FromRow)]
-        struct Row {
-            #[sqlx(flatten)]
-            version: VersionRow,
-            folder_id: Uuid,
-        }
-        let row: Option<Row> = sqlx::query_as(&format!(
-            "SELECT {VERSION_COLUMNS}, f.folder_id
+    ) -> Result<FileVersion> {
+        let row: Option<VersionRow> = sqlx::query_as(&format!(
+            "SELECT {VERSION_COLUMNS}
                FROM storage.file_versions v
                JOIN storage.files f ON f.id = v.file_id
               WHERE v.file_id = $1 AND v.version_num = $2
@@ -219,7 +213,7 @@ impl FileVersionRepositoryPort for FileVersionPgRepository {
         .fetch_optional(self.pool.as_ref())
         .await
         .map_err(db_err("get_version_for_restore"))?;
-        row.map(|r| (r.version.into(), r.folder_id))
+        row.map(Into::into)
             .ok_or_else(|| version_not_found(file_id, version_num))
     }
 

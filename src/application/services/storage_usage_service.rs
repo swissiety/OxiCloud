@@ -697,6 +697,57 @@ impl StorageUsageService {
         Ok(())
     }
 
+    /// Pre-write gate for replacing an existing file's content with
+    /// `new_size` bytes written by `caller_id`: user envelope + drive cap,
+    /// over the bytes the write will actually BILL.
+    ///
+    /// That is `new_size - old_size` when no version is captured, and the
+    /// full `new_size` when one is: the superseded bytes stay billed as the
+    /// version. Whether a capture is due is answered by
+    /// `storage.version_capture_due`, the same function the capture trigger
+    /// calls, so this cannot drift from what the write will do. Counting the
+    /// growth alone let a same-size overwrite under capture push a user over
+    /// quota (`tests/api/file_versioning_quota.hurl`).
+    ///
+    /// Every overwrite path that pre-checks quota calls this, never its own
+    /// growth arithmetic. A shrinking write bills nothing and always passes.
+    /// `not_found("File")` if the file is gone.
+    pub async fn check_overwrite_quotas(
+        &self,
+        caller_id: Uuid,
+        file_id: Uuid,
+        new_size: u64,
+    ) -> Result<(), DomainError> {
+        let new_size = i64::try_from(new_size).unwrap_or(i64::MAX);
+        let row: Option<(Uuid, i64)> = sqlx::query_as(
+            "SELECT f.drive_id,
+                    GREATEST(0, $3::bigint - f.size
+                        + CASE WHEN storage.version_capture_due(
+                                        f.id, f.drive_id, f.folder_id,
+                                        f.content_modified_by, $2)
+                               THEN f.size ELSE 0 END)::bigint
+               FROM storage.files f
+              WHERE f.id = $1",
+        )
+        .bind(file_id)
+        .bind(caller_id)
+        .bind(new_size)
+        .fetch_optional(self.pool.as_ref())
+        .await
+        .map_err(|e| {
+            DomainError::internal_error("StorageUsage", format!("overwrite quota lookup: {e}"))
+        })?;
+
+        let Some((drive_id, billed)) = row else {
+            return Err(DomainError::not_found("File", file_id.to_string()));
+        };
+        if billed <= 0 {
+            return Ok(());
+        }
+        self.check_upload_quotas(caller_id, drive_id, billed as u64)
+            .await
+    }
+
     /// Interval helper — same clamping (min 30 s) the retired
     /// `start_reconciliation_job` applied, exposed so DI can pass a
     /// sanitised `Duration` to `JobRegistry::register`.
