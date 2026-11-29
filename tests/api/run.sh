@@ -717,6 +717,7 @@ HURL_FILES=( \
   "$API_DIR/search_sort_content_clock.hurl" \
   "$API_DIR/content_clock_metadata_mutations.hurl" \
   "$API_DIR/file_versioning.hurl" \
+  "$API_DIR/file_versioning_quota.hurl" \
   "$API_DIR/rest_upload_source_mtime.hurl" \
   "$API_DIR/chunked_upload_source_mtime.hurl" \
   "$API_DIR/webdav_drive_root.hurl" \
