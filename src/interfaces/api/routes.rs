@@ -398,8 +398,13 @@ pub fn create_api_routes(app_state: &Arc<AppState>) -> GatedRouter<Arc<AppState>
         .route("/{id}/move", put(move_file_simple))
         .route("/{id}/rename", put(rename_file));
 
-    // Merge the routers
-    let mut files_router = basic_file_router.merge(file_operations_router);
+    // Merge the routers. Version history lives under `/files/{id}/versions`,
+    // so it is merged here rather than nested: a second `.nest("/files", …)`
+    // would conflict with this one.
+    let mut files_router = basic_file_router.merge(file_operations_router).merge(
+        crate::interfaces::api::handlers::version_handler::file_routes()
+            .with_state(app_state.clone()),
+    );
 
     // `GET /api/files/recent-changes` — who changed what lately
     // (`docs/plan/recently-modified.md`).

@@ -5334,6 +5334,180 @@
         }
       }
     },
+    "/api/admin/versioning/snapshot-rules": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "description": "Requires the deployment administrator role; enforced by the compiled policy declared on the `/api/admin` nest.",
+        "operationId": "list_snapshot_rules",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SnapshotRuleDto"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Administrator required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-oxicloud-policy": {
+          "principal": "user",
+          "role": "admin",
+          "scope": [
+            "admin:ro"
+          ]
+        }
+      },
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "description": "Requires the deployment administrator role; enforced by the compiled policy declared on the `/api/admin` nest.",
+        "operationId": "upsert_snapshot_rule",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertSnapshotRuleDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Rule created or overwritten at its scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SnapshotRuleDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Both scopes set, or non-positive interval",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Administrator required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Scope drive or folder does not exist",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-oxicloud-policy": {
+          "principal": "user",
+          "role": "admin",
+          "scope": [
+            "admin:rw"
+          ]
+        }
+      }
+    },
+    "/api/admin/versioning/snapshot-rules/{rule_id}": {
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "description": "Requires the deployment administrator role; enforced by the compiled policy declared on the `/api/admin` nest.",
+        "operationId": "delete_snapshot_rule",
+        "parameters": [
+          {
+            "name": "rule_id",
+            "in": "path",
+            "description": "Rule id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Rule deleted"
+          },
+          "403": {
+            "description": "Administrator required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such rule",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-oxicloud-policy": {
+          "principal": "user",
+          "role": "admin",
+          "scope": [
+            "admin:rw"
+          ]
+        }
+      }
+    },
     "/api/admin/webhook/info": {
       "get": {
         "tags": [
@@ -11443,6 +11617,730 @@
           },
           "404": {
             "description": "File not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-oxicloud-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "files:rw"
+          ]
+        }
+      }
+    },
+    "/api/files/{id}/versions": {
+      "get": {
+        "tags": [
+          "versions"
+        ],
+        "operationId": "list_versions",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "File id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Maximum items per page (1–200, default 50).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque cursor from a previous response.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Versions, newest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CursorListResponse_FileVersionDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "File not found or not readable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-oxicloud-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "files:ro"
+          ]
+        }
+      },
+      "delete": {
+        "tags": [
+          "versions"
+        ],
+        "operationId": "delete_all_versions",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "File id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Whole history permanently deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeletedVersionsDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found or not deletable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-oxicloud-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "files:rw"
+          ]
+        }
+      }
+    },
+    "/api/files/{id}/versions/status": {
+      "get": {
+        "tags": [
+          "versions"
+        ],
+        "operationId": "versioning_status",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "File id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Whether the next write to this file is versioned",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersioningStatusDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "File not found or not readable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-oxicloud-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "files:ro"
+          ]
+        }
+      }
+    },
+    "/api/files/{id}/versions/{version_num}": {
+      "get": {
+        "tags": [
+          "versions"
+        ],
+        "operationId": "get_version",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "File id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version_num",
+            "in": "path",
+            "description": "Version number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileVersionDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found or not readable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-oxicloud-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "files:ro"
+          ]
+        }
+      },
+      "delete": {
+        "tags": [
+          "versions"
+        ],
+        "operationId": "delete_version",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "File id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version_num",
+            "in": "path",
+            "description": "Version number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Version permanently deleted"
+          },
+          "404": {
+            "description": "Not found or not deletable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-oxicloud-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "files:rw"
+          ]
+        }
+      }
+    },
+    "/api/files/{id}/versions/{version_num}/content": {
+      "get": {
+        "tags": [
+          "versions"
+        ],
+        "operationId": "download_version",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "File id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version_num",
+            "in": "path",
+            "description": "Version number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The version's bytes"
+          },
+          "404": {
+            "description": "Not found or not readable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-oxicloud-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "files:ro"
+          ]
+        }
+      }
+    },
+    "/api/files/{id}/versions/{version_num}/label": {
+      "put": {
+        "tags": [
+          "versions"
+        ],
+        "operationId": "set_label",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "File id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version_num",
+            "in": "path",
+            "description": "Version number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetVersionLabelDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Label set or cleared"
+          },
+          "400": {
+            "description": "Label too long",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found or not writable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-oxicloud-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "files:rw"
+          ]
+        }
+      }
+    },
+    "/api/files/{id}/versions/{version_num}/restore": {
+      "post": {
+        "tags": [
+          "versions"
+        ],
+        "operationId": "restore_version",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "File id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version_num",
+            "in": "path",
+            "description": "Version number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Restored; the file's new state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, not writable, or file is in the trash",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Quota exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-oxicloud-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "files:rw"
+          ]
+        }
+      }
+    },
+    "/api/files/{id}/versions/{version_num}/tags": {
+      "get": {
+        "tags": [
+          "versions"
+        ],
+        "operationId": "list_tags",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "File id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version_num",
+            "in": "path",
+            "description": "Version number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/VersionTagDto"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found or not readable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-oxicloud-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "files:ro"
+          ]
+        }
+      },
+      "post": {
+        "tags": [
+          "versions"
+        ],
+        "operationId": "create_tag",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "File id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version_num",
+            "in": "path",
+            "description": "Version number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateVersionTagDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionTagDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Empty or too-long name, or expiry in the past",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found or not writable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Tag name already used on this version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-oxicloud-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "files:rw"
+          ]
+        }
+      }
+    },
+    "/api/files/{id}/versions/{version_num}/tags/{tag_id}": {
+      "delete": {
+        "tags": [
+          "versions"
+        ],
+        "operationId": "delete_tag",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "File id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version_num",
+            "in": "path",
+            "description": "Version number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "tag_id",
+            "in": "path",
+            "description": "Tag id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Tag removed"
+          },
+          "404": {
+            "description": "Not found or not writable",
             "content": {
               "application/json": {
                 "schema": {
@@ -19492,6 +20390,26 @@
           }
         }
       },
+      "CreateVersionTagDto": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Absent or `null` = keep until the tag is removed."
+          },
+          "name": {
+            "type": "string",
+            "description": "Unique per version. At most 255 characters."
+          }
+        }
+      },
       "CursorListResponse": {
         "type": "object",
         "description": "Standard response envelope for cursor-paginated listing endpoints.\n\n`next_cursor` is omitted from the JSON when `None` (i.e. last page).\nCallers must treat a missing `next_cursor` as end-of-results — never\ninclude a `total` count (that would require an expensive `COUNT(*)`).\n⚠ **Every instantiation must be registered in `components(schemas(..))`,\nspelled out with its item type.** OpenAPI has no generics, so utoipa emits\none schema per concrete instantiation — and if none is registered, the\npaths fall back to a single bare `CursorListResponse` whose `items` is\nhard-wired to whichever instantiation it resolved. Every endpoint then\n`$ref`s that one, so all but one is documented as returning the WRONG item\ntype while its real container sits in `components.schemas` referenced by\nnothing.\n\nThat is not cosmetic. A generated client gets the wrong item type, and a\nhand-written replacement has nothing checking it against the server —\nwhich is how `frontend/.../photos.ts` came to maintain `PhotoItem` by\nhand, and how `FileMetadata` went on declaring `captured_at` for weeks\nafter the column became `created_at`.\n\nSo adding a listing endpoint means registering\n`CursorListResponse<YourItemDto>` alongside `YourItemDto` itself.\n(`#[aliases(..)]` would be tidier, but it was removed in utoipa 5.)\n\nSee `docs/architecture/resource-listing.md § Three layers`.",
@@ -19595,6 +20513,83 @@
                 "resource": {
                   "$ref": "#/components/schemas/FileDto",
                   "description": "The file itself, shape-identical to every other file listing."
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Opaque cursor for the next page.  Absent when this is the last page."
+          }
+        }
+      },
+      "CursorListResponse_FileVersionDto": {
+        "type": "object",
+        "description": "Standard response envelope for cursor-paginated listing endpoints.\n\n`next_cursor` is omitted from the JSON when `None` (i.e. last page).\nCallers must treat a missing `next_cursor` as end-of-results — never\ninclude a `total` count (that would require an expensive `COUNT(*)`).\n⚠ **Every instantiation must be registered in `components(schemas(..))`,\nspelled out with its item type.** OpenAPI has no generics, so utoipa emits\none schema per concrete instantiation — and if none is registered, the\npaths fall back to a single bare `CursorListResponse` whose `items` is\nhard-wired to whichever instantiation it resolved. Every endpoint then\n`$ref`s that one, so all but one is documented as returning the WRONG item\ntype while its real container sits in `components.schemas` referenced by\nnothing.\n\nThat is not cosmetic. A generated client gets the wrong item type, and a\nhand-written replacement has nothing checking it against the server —\nwhich is how `frontend/.../photos.ts` came to maintain `PhotoItem` by\nhand, and how `FileMetadata` went on declaring `captured_at` for weeks\nafter the column became `created_at`.\n\nSo adding a listing endpoint means registering\n`CursorListResponse<YourItemDto>` alongside `YourItemDto` itself.\n(`#[aliases(..)]` would be tidier, but it was removed in utoipa 5.)\n\nSee `docs/architecture/resource-listing.md § Three layers`.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "file_id",
+                "version_num",
+                "size",
+                "mime_type",
+                "modified_at",
+                "captured_at"
+              ],
+              "properties": {
+                "captured_at": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "When these bytes were superseded and kept as this version."
+                },
+                "file_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "label": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "mime_type": {
+                  "type": "string"
+                },
+                "modified_at": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "When these bytes were written (their content clock)."
+                },
+                "modified_by": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid",
+                  "description": "Who wrote these bytes, when known."
+                },
+                "size": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "version_num": {
+                  "type": "integer",
+                  "format": "int32"
                 }
               }
             }
@@ -20121,6 +21116,19 @@
         "properties": {
           "trash_id": {
             "type": "string"
+          }
+        }
+      },
+      "DeletedVersionsDto": {
+        "type": "object",
+        "required": [
+          "deleted"
+        ],
+        "properties": {
+          "deleted": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
           }
         }
       },
@@ -21305,6 +22313,64 @@
             ],
             "format": "uuid",
             "description": "§14 provenance: user that performed the most recent mutation\nthat bumped `updated_at`. Authorship signal — distinct from\n`owner_id`. `None` when the referenced user is deleted or for\nstub/legacy files."
+          }
+        }
+      },
+      "FileVersionDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "file_id",
+          "version_num",
+          "size",
+          "mime_type",
+          "modified_at",
+          "captured_at"
+        ],
+        "properties": {
+          "captured_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When these bytes were superseded and kept as this version."
+          },
+          "file_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mime_type": {
+            "type": "string"
+          },
+          "modified_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When these bytes were written (their content clock)."
+          },
+          "modified_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Who wrote these bytes, when known."
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "version_num": {
+            "type": "integer",
+            "format": "int32"
           }
         }
       },
@@ -25160,6 +26226,18 @@
           }
         }
       },
+      "SetVersionLabelDto": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "New label; `null` or blank clears it. At most 255 characters."
+          }
+        }
+      },
       "SetupAdminDto": {
         "type": "object",
         "description": "DTO for the one-time initial admin setup endpoint (`/api/setup`).\nAvailable only when the system is not yet initialized (no admin exists).",
@@ -25452,6 +26530,53 @@
           "tls",
           "none"
         ]
+      },
+      "SnapshotRuleDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "snap_on_every_write",
+          "snap_on_user_change",
+          "enabled"
+        ],
+        "properties": {
+          "drive_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Set for a drive-scoped rule."
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "folder_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Set for a folder-scoped rule (applies to the whole subtree)."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "snap_min_interval_sec": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "snap_on_every_write": {
+            "type": "boolean"
+          },
+          "snap_on_user_change": {
+            "type": "boolean"
+          }
+        }
       },
       "StartMigrationDto": {
         "type": "object",
@@ -26516,6 +27641,47 @@
           }
         }
       },
+      "UpsertSnapshotRuleDto": {
+        "type": "object",
+        "description": "PUT body. Both scope ids absent = the global rule. At most one may be\nset. The rule at that scope is created or overwritten.",
+        "required": [
+          "snap_on_every_write",
+          "enabled"
+        ],
+        "properties": {
+          "drive_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "folder_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "snap_min_interval_sec": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "snap_on_every_write": {
+            "type": "boolean"
+          },
+          "snap_on_user_change": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
       "UserRoleDto": {
         "type": "string",
         "description": "Account role as carried on `PublicUserDto` and inbound on\n`UpdateUserRoleDto`. Mirrors the three stored values of\n[`UserRole`] — `Anonymous` is a session-only domain variant and\nnever appears on a persisted row, so it is deliberately absent\nfrom this wire shape.\n\nThe DB CHECK constraint on `auth.users.role` is the ultimate\nsource of truth for the three canonical values; parse errors\nthrough [`UserRoleDto::from_str`] mean a corrupt row.",
@@ -26533,6 +27699,73 @@
         "properties": {
           "password": {
             "type": "string"
+          }
+        }
+      },
+      "VersionTagDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "version_id",
+          "name",
+          "created_at",
+          "is_active"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "created_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "is_active": {
+            "type": "boolean",
+            "description": "False once `expires_at` has passed; the retention job removes it."
+          },
+          "name": {
+            "type": "string"
+          },
+          "version_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "VersioningStatusDto": {
+        "type": "object",
+        "description": "Effective capture rule for one file. `rule` absent = versioning is off.",
+        "required": [
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "rule": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SnapshotRuleDto"
+              }
+            ]
           }
         }
       },
@@ -26677,6 +27910,10 @@
     {
       "name": "favorites",
       "description": "Favorites management endpoints"
+    },
+    {
+      "name": "versions",
+      "description": "File version history endpoints"
     },
     {
       "name": "recent",

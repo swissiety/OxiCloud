@@ -1029,12 +1029,15 @@ impl FolderUseCase for FolderService {
                     },
                 )?;
                 // Destination drive quota: sum the moved subtree's
-                // non-trashed files and refuse if the destination
+                // non-trashed files plus their version history (it moves
+                // with them) and refuse if the destination
                 // couldn't hold them. Same 507 shape as the file
                 // path + upload path — DomainError::QuotaExceeded
                 // maps at the AppError boundary.
                 if let Some(storage_usage) = &self.storage_usage {
-                    let subtree_bytes = storage_usage.folder_subtree_bytes(src_folder_uuid).await?;
+                    let subtree_bytes = storage_usage
+                        .folder_subtree_move_bytes(src_folder_uuid)
+                        .await?;
                     if let Ok(subtree_u64) = u64::try_from(subtree_bytes) {
                         storage_usage
                             .check_drive_quota(dst_drive_id, subtree_u64)

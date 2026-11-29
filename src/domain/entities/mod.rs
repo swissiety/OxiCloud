@@ -9,6 +9,7 @@ pub mod drive;
 pub mod entity_errors;
 pub mod face;
 pub mod file;
+pub mod file_version;
 pub mod folder;
 pub mod magic_link_token;
 pub mod notification;

@@ -2796,9 +2796,27 @@ impl AppServiceFactory {
                 .with_forced_default(self.config.themes.force_default),
         );
 
+        // File version history. Always built: capture runs in the database
+        // whether or not anything reads it, so the read/prune surface must
+        // exist wherever versions can.
+        let version_service = Arc::new(
+            crate::application::services::version_service::VersionService::new(
+                Arc::new(
+                    crate::infrastructure::repositories::pg::FileVersionPgRepository::new(
+                        pool.clone(),
+                    ),
+                ),
+                authorization.clone(),
+                core.blob_handler.clone(),
+                apps.file_upload_service.clone(),
+                storage_usage.clone(),
+            ),
+        );
+
         // 9. Assemble final AppState
         let mut app_state = AppState {
             theme_service,
+            version_service,
             core,
             repositories: repos,
             applications: apps,
@@ -4311,6 +4329,9 @@ pub struct NextcloudServices {
 /// Global application state for dependency injection
 #[derive(Clone)]
 pub struct AppState {
+    /// File version history (list / download / restore / delete, and the
+    /// admin snapshot rules). See `docs/plan/file-versioning.md`.
+    pub version_service: Arc<crate::application::services::version_service::VersionService>,
     pub theme_service: Arc<crate::application::services::theme_service::ThemeService<crate::infrastructure::repositories::pg::SettingsPgRepository>>,
     pub core: CoreServices,
     pub repositories: RepositoryServices,

@@ -37,6 +37,7 @@ pub mod subject_group_handler;
 pub(crate) mod sync_collection;
 pub mod trash_handler;
 pub mod users_handler;
+pub mod version_handler;
 pub mod webdav_handler;
 pub mod wopi_handler;
 

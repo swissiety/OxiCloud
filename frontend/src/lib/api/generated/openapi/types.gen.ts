@@ -1046,6 +1046,17 @@ export type CreateUploadResponseDto = {
     upload_id: string;
 };
 
+export type CreateVersionTagDto = {
+    /**
+     * Absent or `null` = keep until the tag is removed.
+     */
+    expires_at?: string | null;
+    /**
+     * Unique per version. At most 255 characters.
+     */
+    name: string;
+};
+
 /**
  * Standard response envelope for cursor-paginated listing endpoints.
  *
@@ -1182,6 +1193,60 @@ export type CursorListResponseFileChangeItemDto = {
          * The file itself, shape-identical to every other file listing.
          */
         resource: FileDto;
+    }>;
+    /**
+     * Opaque cursor for the next page.  Absent when this is the last page.
+     */
+    next_cursor?: string | null;
+};
+
+/**
+ * Standard response envelope for cursor-paginated listing endpoints.
+ *
+ * `next_cursor` is omitted from the JSON when `None` (i.e. last page).
+ * Callers must treat a missing `next_cursor` as end-of-results — never
+ * include a `total` count (that would require an expensive `COUNT(*)`).
+ * ⚠ **Every instantiation must be registered in `components(schemas(..))`,
+ * spelled out with its item type.** OpenAPI has no generics, so utoipa emits
+ * one schema per concrete instantiation — and if none is registered, the
+ * paths fall back to a single bare `CursorListResponse` whose `items` is
+ * hard-wired to whichever instantiation it resolved. Every endpoint then
+ * `$ref`s that one, so all but one is documented as returning the WRONG item
+ * type while its real container sits in `components.schemas` referenced by
+ * nothing.
+ *
+ * That is not cosmetic. A generated client gets the wrong item type, and a
+ * hand-written replacement has nothing checking it against the server —
+ * which is how `frontend/.../photos.ts` came to maintain `PhotoItem` by
+ * hand, and how `FileMetadata` went on declaring `captured_at` for weeks
+ * after the column became `created_at`.
+ *
+ * So adding a listing endpoint means registering
+ * `CursorListResponse<YourItemDto>` alongside `YourItemDto` itself.
+ * (`#[aliases(..)]` would be tidier, but it was removed in utoipa 5.)
+ *
+ * See `docs/architecture/resource-listing.md § Three layers`.
+ */
+export type CursorListResponseFileVersionDto = {
+    items: Array<{
+        /**
+         * When these bytes were superseded and kept as this version.
+         */
+        captured_at: string;
+        file_id: string;
+        id: string;
+        label?: string | null;
+        mime_type: string;
+        /**
+         * When these bytes were written (their content clock).
+         */
+        modified_at: string;
+        /**
+         * Who wrote these bytes, when known.
+         */
+        modified_by?: string | null;
+        size: number;
+        version_num: number;
     }>;
     /**
      * Opaque cursor for the next page.  Absent when this is the last page.
@@ -1696,6 +1761,10 @@ export type DedupStatsResponse = {
  */
 export type DeletePermanentlyRequest = {
     trash_id: string;
+};
+
+export type DeletedVersionsDto = {
+    deleted: number;
 };
 
 /**
@@ -2754,6 +2823,27 @@ export type FileDto = {
      * stub/legacy files.
      */
     updated_by?: string | null;
+};
+
+export type FileVersionDto = {
+    /**
+     * When these bytes were superseded and kept as this version.
+     */
+    captured_at: string;
+    file_id: string;
+    id: string;
+    label?: string | null;
+    mime_type: string;
+    /**
+     * When these bytes were written (their content clock).
+     */
+    modified_at: string;
+    /**
+     * Who wrote these bytes, when known.
+     */
+    modified_by?: string | null;
+    size: number;
+    version_num: number;
 };
 
 /**
@@ -5795,6 +5885,13 @@ export type SessionSummaryDto = {
     user_id: string;
 };
 
+export type SetVersionLabelDto = {
+    /**
+     * New label; `null` or blank clears it. At most 255 characters.
+     */
+    label?: string | null;
+};
+
 /**
  * DTO for the one-time initial admin setup endpoint (`/api/setup`).
  * Available only when the system is not yet initialized (no admin exists).
@@ -5987,6 +6084,22 @@ export type SmtpTestResultDto = {
  * suffixed because the domain name clashes.
  */
 export type SmtpTlsModeDto = 'starttls' | 'tls' | 'none';
+
+export type SnapshotRuleDto = {
+    /**
+     * Set for a drive-scoped rule.
+     */
+    drive_id?: string | null;
+    enabled: boolean;
+    /**
+     * Set for a folder-scoped rule (applies to the whole subtree).
+     */
+    folder_id?: string | null;
+    id: string;
+    snap_min_interval_sec?: number | null;
+    snap_on_every_write: boolean;
+    snap_on_user_change: boolean;
+};
 
 /**
  * Request body for `POST /api/admin/storage/migration/start`.
@@ -6704,6 +6817,19 @@ export type UploadStatusResponseDto = {
 };
 
 /**
+ * PUT body. Both scope ids absent = the global rule. At most one may be
+ * set. The rule at that scope is created or overwritten.
+ */
+export type UpsertSnapshotRuleDto = {
+    drive_id?: string | null;
+    enabled: boolean;
+    folder_id?: string | null;
+    snap_min_interval_sec?: number | null;
+    snap_on_every_write: boolean;
+    snap_on_user_change?: boolean;
+};
+
+/**
  * Account role as carried on `PublicUserDto` and inbound on
  * `UpdateUserRoleDto`. Mirrors the three stored values of
  * [`UserRole`] — `Anonymous` is a session-only domain variant and
@@ -6718,6 +6844,27 @@ export type UserRoleDto = 'owner' | 'admin' | 'user';
 
 export type VerifyPasswordRequest = {
     password: string;
+};
+
+export type VersionTagDto = {
+    created_at: string;
+    created_by?: string | null;
+    expires_at?: string | null;
+    id: string;
+    /**
+     * False once `expires_at` has passed; the retention job removes it.
+     */
+    is_active: boolean;
+    name: string;
+    version_id: string;
+};
+
+/**
+ * Effective capture rule for one file. `rule` absent = versioning is off.
+ */
+export type VersioningStatusDto = {
+    enabled: boolean;
+    rule?: null | SnapshotRuleDto;
 };
 
 /**
@@ -9520,6 +9667,95 @@ export type UpdateUserRoleResponses = {
 };
 
 export type UpdateUserRoleResponse = UpdateUserRoleResponses[keyof UpdateUserRoleResponses];
+
+export type ListSnapshotRulesData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/admin/versioning/snapshot-rules';
+};
+
+export type ListSnapshotRulesErrors = {
+    /**
+     * Administrator required
+     */
+    403: ApiErrorBody;
+};
+
+export type ListSnapshotRulesError = ListSnapshotRulesErrors[keyof ListSnapshotRulesErrors];
+
+export type ListSnapshotRulesResponses = {
+    200: Array<SnapshotRuleDto>;
+};
+
+export type ListSnapshotRulesResponse = ListSnapshotRulesResponses[keyof ListSnapshotRulesResponses];
+
+export type UpsertSnapshotRuleData = {
+    body: UpsertSnapshotRuleDto;
+    path?: never;
+    query?: never;
+    url: '/api/admin/versioning/snapshot-rules';
+};
+
+export type UpsertSnapshotRuleErrors = {
+    /**
+     * Both scopes set, or non-positive interval
+     */
+    400: ApiErrorBody;
+    /**
+     * Administrator required
+     */
+    403: ApiErrorBody;
+    /**
+     * Scope drive or folder does not exist
+     */
+    404: ApiErrorBody;
+};
+
+export type UpsertSnapshotRuleError = UpsertSnapshotRuleErrors[keyof UpsertSnapshotRuleErrors];
+
+export type UpsertSnapshotRuleResponses = {
+    /**
+     * Rule created or overwritten at its scope
+     */
+    200: SnapshotRuleDto;
+};
+
+export type UpsertSnapshotRuleResponse = UpsertSnapshotRuleResponses[keyof UpsertSnapshotRuleResponses];
+
+export type DeleteSnapshotRuleData = {
+    body?: never;
+    path: {
+        /**
+         * Rule id
+         */
+        rule_id: string;
+    };
+    query?: never;
+    url: '/api/admin/versioning/snapshot-rules/{rule_id}';
+};
+
+export type DeleteSnapshotRuleErrors = {
+    /**
+     * Administrator required
+     */
+    403: ApiErrorBody;
+    /**
+     * No such rule
+     */
+    404: ApiErrorBody;
+};
+
+export type DeleteSnapshotRuleError = DeleteSnapshotRuleErrors[keyof DeleteSnapshotRuleErrors];
+
+export type DeleteSnapshotRuleResponses = {
+    /**
+     * Rule deleted
+     */
+    204: void;
+};
+
+export type DeleteSnapshotRuleResponse = DeleteSnapshotRuleResponses[keyof DeleteSnapshotRuleResponses];
 
 export type GetWebhookInfoData = {
     body?: never;
@@ -12653,6 +12889,386 @@ export type UploadThumbnailResponses = {
 };
 
 export type UploadThumbnailResponse = UploadThumbnailResponses[keyof UploadThumbnailResponses];
+
+export type DeleteAllVersionsData = {
+    body?: never;
+    path: {
+        /**
+         * File id
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/files/{id}/versions';
+};
+
+export type DeleteAllVersionsErrors = {
+    /**
+     * Not found or not deletable
+     */
+    404: ApiErrorBody;
+};
+
+export type DeleteAllVersionsError = DeleteAllVersionsErrors[keyof DeleteAllVersionsErrors];
+
+export type DeleteAllVersionsResponses = {
+    /**
+     * Whole history permanently deleted
+     */
+    200: DeletedVersionsDto;
+};
+
+export type DeleteAllVersionsResponse = DeleteAllVersionsResponses[keyof DeleteAllVersionsResponses];
+
+export type ListVersionsData = {
+    body?: never;
+    path: {
+        /**
+         * File id
+         */
+        id: string;
+    };
+    query?: {
+        /**
+         * Maximum items per page (1–200, default 50).
+         */
+        limit?: number;
+        /**
+         * Opaque cursor from a previous response.
+         */
+        cursor?: string | null;
+    };
+    url: '/api/files/{id}/versions';
+};
+
+export type ListVersionsErrors = {
+    /**
+     * File not found or not readable
+     */
+    404: ApiErrorBody;
+};
+
+export type ListVersionsError = ListVersionsErrors[keyof ListVersionsErrors];
+
+export type ListVersionsResponses = {
+    /**
+     * Versions, newest first
+     */
+    200: CursorListResponseFileVersionDto;
+};
+
+export type ListVersionsResponse = ListVersionsResponses[keyof ListVersionsResponses];
+
+export type VersioningStatusData = {
+    body?: never;
+    path: {
+        /**
+         * File id
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/files/{id}/versions/status';
+};
+
+export type VersioningStatusErrors = {
+    /**
+     * File not found or not readable
+     */
+    404: ApiErrorBody;
+};
+
+export type VersioningStatusError = VersioningStatusErrors[keyof VersioningStatusErrors];
+
+export type VersioningStatusResponses = {
+    /**
+     * Whether the next write to this file is versioned
+     */
+    200: VersioningStatusDto;
+};
+
+export type VersioningStatusResponse = VersioningStatusResponses[keyof VersioningStatusResponses];
+
+export type DeleteVersionData = {
+    body?: never;
+    path: {
+        /**
+         * File id
+         */
+        id: string;
+        /**
+         * Version number
+         */
+        version_num: number;
+    };
+    query?: never;
+    url: '/api/files/{id}/versions/{version_num}';
+};
+
+export type DeleteVersionErrors = {
+    /**
+     * Not found or not deletable
+     */
+    404: ApiErrorBody;
+};
+
+export type DeleteVersionError = DeleteVersionErrors[keyof DeleteVersionErrors];
+
+export type DeleteVersionResponses = {
+    /**
+     * Version permanently deleted
+     */
+    204: void;
+};
+
+export type DeleteVersionResponse = DeleteVersionResponses[keyof DeleteVersionResponses];
+
+export type GetVersionData = {
+    body?: never;
+    path: {
+        /**
+         * File id
+         */
+        id: string;
+        /**
+         * Version number
+         */
+        version_num: number;
+    };
+    query?: never;
+    url: '/api/files/{id}/versions/{version_num}';
+};
+
+export type GetVersionErrors = {
+    /**
+     * Not found or not readable
+     */
+    404: ApiErrorBody;
+};
+
+export type GetVersionError = GetVersionErrors[keyof GetVersionErrors];
+
+export type GetVersionResponses = {
+    200: FileVersionDto;
+};
+
+export type GetVersionResponse = GetVersionResponses[keyof GetVersionResponses];
+
+export type DownloadVersionData = {
+    body?: never;
+    path: {
+        /**
+         * File id
+         */
+        id: string;
+        /**
+         * Version number
+         */
+        version_num: number;
+    };
+    query?: never;
+    url: '/api/files/{id}/versions/{version_num}/content';
+};
+
+export type DownloadVersionErrors = {
+    /**
+     * Not found or not readable
+     */
+    404: ApiErrorBody;
+};
+
+export type DownloadVersionError = DownloadVersionErrors[keyof DownloadVersionErrors];
+
+export type DownloadVersionResponses = {
+    /**
+     * The version's bytes
+     */
+    200: unknown;
+};
+
+export type SetLabelData = {
+    body: SetVersionLabelDto;
+    path: {
+        /**
+         * File id
+         */
+        id: string;
+        /**
+         * Version number
+         */
+        version_num: number;
+    };
+    query?: never;
+    url: '/api/files/{id}/versions/{version_num}/label';
+};
+
+export type SetLabelErrors = {
+    /**
+     * Label too long
+     */
+    400: ApiErrorBody;
+    /**
+     * Not found or not writable
+     */
+    404: ApiErrorBody;
+};
+
+export type SetLabelError = SetLabelErrors[keyof SetLabelErrors];
+
+export type SetLabelResponses = {
+    /**
+     * Label set or cleared
+     */
+    204: void;
+};
+
+export type SetLabelResponse = SetLabelResponses[keyof SetLabelResponses];
+
+export type RestoreVersionData = {
+    body?: never;
+    path: {
+        /**
+         * File id
+         */
+        id: string;
+        /**
+         * Version number
+         */
+        version_num: number;
+    };
+    query?: never;
+    url: '/api/files/{id}/versions/{version_num}/restore';
+};
+
+export type RestoreVersionErrors = {
+    /**
+     * Not found, not writable, or file is in the trash
+     */
+    404: ApiErrorBody;
+    /**
+     * Quota exceeded
+     */
+    507: ApiErrorBody;
+};
+
+export type RestoreVersionError = RestoreVersionErrors[keyof RestoreVersionErrors];
+
+export type RestoreVersionResponses = {
+    /**
+     * Restored; the file's new state
+     */
+    200: FileDto;
+};
+
+export type RestoreVersionResponse = RestoreVersionResponses[keyof RestoreVersionResponses];
+
+export type ListTagsData = {
+    body?: never;
+    path: {
+        /**
+         * File id
+         */
+        id: string;
+        /**
+         * Version number
+         */
+        version_num: number;
+    };
+    query?: never;
+    url: '/api/files/{id}/versions/{version_num}/tags';
+};
+
+export type ListTagsErrors = {
+    /**
+     * Not found or not readable
+     */
+    404: ApiErrorBody;
+};
+
+export type ListTagsError = ListTagsErrors[keyof ListTagsErrors];
+
+export type ListTagsResponses = {
+    200: Array<VersionTagDto>;
+};
+
+export type ListTagsResponse = ListTagsResponses[keyof ListTagsResponses];
+
+export type CreateTagData = {
+    body: CreateVersionTagDto;
+    path: {
+        /**
+         * File id
+         */
+        id: string;
+        /**
+         * Version number
+         */
+        version_num: number;
+    };
+    query?: never;
+    url: '/api/files/{id}/versions/{version_num}/tags';
+};
+
+export type CreateTagErrors = {
+    /**
+     * Empty or too-long name, or expiry in the past
+     */
+    400: ApiErrorBody;
+    /**
+     * Not found or not writable
+     */
+    404: ApiErrorBody;
+    /**
+     * Tag name already used on this version
+     */
+    409: ApiErrorBody;
+};
+
+export type CreateTagError = CreateTagErrors[keyof CreateTagErrors];
+
+export type CreateTagResponses = {
+    201: VersionTagDto;
+};
+
+export type CreateTagResponse = CreateTagResponses[keyof CreateTagResponses];
+
+export type DeleteTagData = {
+    body?: never;
+    path: {
+        /**
+         * File id
+         */
+        id: string;
+        /**
+         * Version number
+         */
+        version_num: number;
+        /**
+         * Tag id
+         */
+        tag_id: string;
+    };
+    query?: never;
+    url: '/api/files/{id}/versions/{version_num}/tags/{tag_id}';
+};
+
+export type DeleteTagErrors = {
+    /**
+     * Not found or not writable
+     */
+    404: ApiErrorBody;
+};
+
+export type DeleteTagError = DeleteTagErrors[keyof DeleteTagErrors];
+
+export type DeleteTagResponses = {
+    /**
+     * Tag removed
+     */
+    204: void;
+};
+
+export type DeleteTagResponse = DeleteTagResponses[keyof DeleteTagResponses];
 
 export type ListRootFoldersData = {
     body?: never;

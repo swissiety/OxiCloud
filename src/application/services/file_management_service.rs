@@ -551,12 +551,13 @@ impl FileManagementUseCase for FileManagementService {
                 // upload path already runs (`file_upload_service.rs`
                 // `check_storage_quota`), applied here so a caller
                 // can't sneak content past the drive cap via MOVE.
+                // The file's version history moves with it, so it counts.
                 // Denial → `DomainError::QuotaExceeded` → 507
                 // Insufficient Storage. Skipped when `storage_usage`
                 // isn't wired (stub builders) — same shape as the
                 // upload path's skip semantics.
                 if let Some(storage_usage) = &self.storage_usage
-                    && let Some(size_bytes) = storage_usage.file_bytes(file_uuid).await?
+                    && let Some(size_bytes) = storage_usage.file_move_bytes(file_uuid).await?
                     && let Ok(size_u64) = u64::try_from(size_bytes)
                 {
                     storage_usage

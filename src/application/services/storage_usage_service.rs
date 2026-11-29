@@ -313,6 +313,55 @@ impl StorageUsageService {
         Ok(bytes.unwrap_or(0))
     }
 
+    /// Bytes a cross-drive MOVE of one file lands on the destination: its
+    /// current size plus its version history, which follows the file id
+    /// (`trg_files_move_version_drive` re-bills it). `None` if the file is
+    /// trashed or absent, like [`Self::file_bytes`].
+    ///
+    /// Copies must keep using [`Self::file_bytes`]: a copy starts with no
+    /// history, so counting versions there would refuse copies that fit.
+    pub async fn file_move_bytes(&self, file_id: Uuid) -> Result<Option<i64>, DomainError> {
+        let row: Option<(i64,)> = sqlx::query_as(
+            "SELECT (f.size + COALESCE((SELECT SUM(v.size) FROM storage.file_versions v
+                                         WHERE v.file_id = f.id), 0))::bigint
+               FROM storage.files f
+              WHERE f.id = $1 AND NOT f.is_trashed",
+        )
+        .bind(file_id)
+        .fetch_optional(self.pool.as_ref())
+        .await
+        .map_err(|e| {
+            DomainError::internal_error("StorageUsage", format!("file_move_bytes: {e}"))
+        })?;
+        Ok(row.map(|(s,)| s))
+    }
+
+    /// [`Self::folder_subtree_bytes`] plus the version history of those same
+    /// files, for a cross-drive folder MOVE (see [`Self::file_move_bytes`]
+    /// for why copies must not use it). Same file set, so the two can only
+    /// differ by the versions term.
+    pub async fn folder_subtree_move_bytes(&self, folder_id: Uuid) -> Result<i64, DomainError> {
+        let (bytes,): (Option<i64>,) = sqlx::query_as(
+            "WITH moved AS (
+                 SELECT f.id, f.size
+                   FROM storage.files f
+                   JOIN storage.folders fo ON fo.id = f.folder_id
+                  WHERE fo.lpath <@ (SELECT lpath FROM storage.folders WHERE id = $1)
+                    AND NOT f.is_trashed
+             )
+             SELECT (COALESCE((SELECT SUM(size) FROM moved), 0)
+                   + COALESCE((SELECT SUM(v.size) FROM storage.file_versions v
+                                 JOIN moved m ON m.id = v.file_id), 0))::bigint",
+        )
+        .bind(folder_id)
+        .fetch_one(self.pool.as_ref())
+        .await
+        .map_err(|e| {
+            DomainError::internal_error("StorageUsage", format!("folder_subtree_move_bytes: {e}"))
+        })?;
+        Ok(bytes.unwrap_or(0))
+    }
+
     /// Size + folder_id of a TRASHED file. `None` when the file does
     /// not exist OR is currently live (not trashed).
     ///
